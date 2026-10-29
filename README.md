@@ -1,10 +1,10 @@
 # Hospital Management System (HMS)
 
-A full-stack logistics/operations-ready Hospital Management System comprising 10+ feature modules, including doctor slot management, patient scheduling, medical record keeping, and analytical dashboards.
+A full-stack Hospital Management System: a Flask REST API and a Vue 3 single-page app for doctor slot management, appointment booking and rescheduling, medical records and analytics dashboards.
 
 ## Technology Stack
 
-- **Backend**: Flask (Python), SQLite (compatible with PostgreSQL), Celery, Redis
+- **Backend**: Flask (Python), SQLAlchemy on SQLite, Celery, Redis
 - **Frontend**: Vue.js 3, Vite, Vuex, Vue Router, Chart.js
 - **Auth**: JWT-based Authentication, Role-Based Access Control (RBAC)
 - **Async Processing**: Celery & Redis for asynchronous job processing and email reporting
@@ -35,7 +35,7 @@ A full-stack logistics/operations-ready Hospital Management System comprising 10
    ```bash
    pip install -r requirements.txt
    ```
-4. Set up the environment variables in a `.env` file (see `.env.example`).
+4. Copy `.env.example` to `.env` and set `JWT_SECRET_KEY` (required; the app will not start without it).
 5. Initialize the database and run seed data:
    ```bash
    python seed_run.py
@@ -44,6 +44,16 @@ A full-stack logistics/operations-ready Hospital Management System comprising 10
    ```bash
    python app.py
    ```
+
+### Demo logins (local seed data only)
+
+| Role | Email | Password |
+|---|---|---|
+| Admin | admin@example.com | admin123 |
+| Doctor | doctor@example.com | doctor123 |
+| Patient | patient@example.com | patient123 |
+
+These accounts are created by `seed_run.py` for local testing. Do not seed a deployed instance.
 
 ### Frontend Setup
 1. Navigate to the `frontend/` directory:

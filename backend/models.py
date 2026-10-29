@@ -150,7 +150,7 @@ class MedicalRecord(db.Model):
 # The seeder is idempotent-ish: it checks for existing roles and a mark-user (admin@example.com)
 # before adding duplicate top-level entries; you can re-run safely to add more doctors / patients.
 
-from werkzeug.security import generate_password_hash
+from flask_bcrypt import generate_password_hash
 
 def _rand_name():
     first = random.choice([
@@ -217,7 +217,7 @@ def seed_db(n_doctors=5, n_patients=20, create_admin=True):
         if not User.query.filter_by(email=admin_email).first():
             u = User(
                 email=admin_email,
-                password=generate_password_hash("admin123"),
+                password=generate_password_hash("admin123").decode("utf-8"),
                 full_name="System Administrator",
                 phone=_rand_phone(),
                 dob="1990-01-01",
@@ -235,13 +235,16 @@ def seed_db(n_doctors=5, n_patients=20, create_admin=True):
         # create user first
         name = _rand_name()
         email = f"dr_{name.lower().replace(' ', '_')}_{random.randint(100,999)}@example.com"
+        # the first seeded doctor gets a fixed demo login
+        if i == 0 and not User.query.filter_by(email="doctor@example.com").first():
+            email = "doctor@example.com"
         # avoid duplicate emails
         if User.query.filter_by(email=email).first():
             continue
 
         user = User(
             email=email,
-            password=generate_password_hash("doctor123"),
+            password=generate_password_hash("doctor123").decode("utf-8"),
             full_name=f"Dr. {name}",
             phone=_rand_phone(),
             dob=f"{random.randint(1965, 1995)}-0{random.randint(1,9)}-{random.randint(10,28)}",
@@ -301,12 +304,15 @@ def seed_db(n_doctors=5, n_patients=20, create_admin=True):
     for i in range(n_patients):
         name = _rand_name()
         email = f"{name.lower().replace(' ', '.')}.{random.randint(100,999)}@example.com"
+        # the first seeded patient gets a fixed demo login
+        if i == 0 and not User.query.filter_by(email="patient@example.com").first():
+            email = "patient@example.com"
         if User.query.filter_by(email=email).first():
             continue
 
         user = User(
             email=email,
-            password=generate_password_hash("patient123"),
+            password=generate_password_hash("patient123").decode("utf-8"),
             full_name=name,
             phone=_rand_phone(),
             dob=f"{random.randint(1970, 2002)}-0{random.randint(1,9)}-{random.randint(10,28)}",

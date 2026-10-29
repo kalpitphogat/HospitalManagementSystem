@@ -1,11 +1,11 @@
-from flask import Flask, request, jsonify
+from flask import Flask, request, jsonify, abort
 from sqlalchemy.exc import SQLAlchemyError
 from flask_sqlalchemy import SQLAlchemy
 from flask_bcrypt import Bcrypt
 from datetime import datetime, timedelta, time
 from flask_jwt_extended import (
     JWTManager, create_access_token,
-    jwt_required, get_jwt
+    jwt_required, get_jwt, get_jwt_identity
 )
 from flask_cors import CORS
 from functools import wraps
@@ -33,7 +33,7 @@ def create_app():
     return app
 
 app = create_app()
-app.config['JWT_SECRET_KEY'] = os.getenv('JWT_SECRET_KEY', 'super-secret')
+app.config['JWT_SECRET_KEY'] = os.environ['JWT_SECRET_KEY']
 bcrypt = Bcrypt(app)
 jwt = JWTManager(app)
 cors_origins = os.getenv('CORS_ORIGINS', '*')
@@ -59,9 +59,10 @@ def initialize_database():
                 db.session.add(Role(name=role_name, description=desc))
         db.session.commit()
 
-        # ✅ Create default admin user
-        if not User.query.filter_by(email='admin').first():
-            hashed_pw = bcrypt.generate_password_hash('pass').decode('utf-8')
+        # Create an admin only when an administrator password is explicitly configured.
+        admin_pw = os.getenv('ADMIN_PASSWORD')
+        if admin_pw and not User.query.filter_by(email='admin').first():
+            hashed_pw = bcrypt.generate_password_hash(admin_pw).decode('utf-8')
             admin_user = User(
                 email='admin',
                 password=hashed_pw,
@@ -179,6 +180,22 @@ def roles_required(required_role):
             return fn(*args, **kwargs)
         return decorator
     return wrapper
+
+
+def me():
+    return User.query.filter_by(email=get_jwt_identity()).first_or_404()
+
+
+def assert_patient(patient_id):
+    patient = Patient.query.get_or_404(patient_id)
+    if patient.user_id != me().id:
+        abort(403)
+
+
+def assert_doctor(doctor_id):
+    doctor = Doctor.query.get_or_404(doctor_id)
+    if doctor.user_id != me().id:
+        abort(403)
 
 
 # -------------------------------
@@ -537,6 +554,7 @@ def book_slot():
 
     if not patient_id or not slot_id:
         return jsonify({"error": "patient_id and slot_id are required"}), 400
+    assert_patient(int(patient_id))
 
     # Retrieve slot
     slot = DoctorSlot.query.get(slot_id)
@@ -775,6 +793,7 @@ def update_my_profile():
 @jwt_required()
 @roles_required('patient')
 def get_patient_appointments(patient_id):
+    assert_patient(patient_id)
     aps = Appointment.query.filter_by(patient_id=patient_id).order_by(Appointment.appointment_date.desc()).all()
 
     response = []
@@ -805,6 +824,8 @@ def get_patient_appointments(patient_id):
 @roles_required('patient')
 def cancel_appointment(appointment_id):
     appt = Appointment.query.get_or_404(appointment_id)
+    if appt.patient.user_id != me().id:
+        abort(403)
     
     # 1. Find doctor slot linked to this appointment
     slot = DoctorSlot.query.filter_by(appointment_id=appt.id).first()
@@ -832,6 +853,8 @@ def reschedule_appointment(appointment_id):
     """
     data = request.json or {}
     appt = Appointment.query.get_or_404(appointment_id)
+    if appt.patient.user_id != me().id:
+        abort(403)
 
     # keep reference to old slot (if any)
     old_slot = DoctorSlot.query.filter_by(appointment_id=appt.id).first()
@@ -974,6 +997,7 @@ def get_user_appointment_history(user_id):
 @jwt_required()
 @roles_required('doctor')
 def get_doctor_upcoming(doctor_id):
+    assert_doctor(doctor_id)
 
     doctor = Doctor.query.get(doctor_id)
     if not doctor:
@@ -1018,6 +1042,7 @@ def get_doctor_upcoming(doctor_id):
 @jwt_required()
 @roles_required('doctor')
 def get_doctor_all_appointments(doctor_id):
+    assert_doctor(doctor_id)
     doctor = Doctor.query.get_or_404(doctor_id)
 
     appointments = (
@@ -1055,9 +1080,9 @@ def mark_appointment_completed(appointment_id):
 
     appointment = Appointment.query.get_or_404(appointment_id)
 
-    # check doctor matches appointment doctor
+    assert_doctor(int(doctor_id))
     if appointment.doctor_id != int(doctor_id):
-        return jsonify({"error": "Unauthorized"}), 403
+        abort(403)
 
     appointment.status = "Completed"
     db.session.commit()
@@ -1077,8 +1102,9 @@ def doctor_cancel_appointment(appointment_id):
 
     appointment = Appointment.query.get_or_404(appointment_id)
 
+    assert_doctor(int(doctor_id))
     if appointment.doctor_id != int(doctor_id):
-        return jsonify({"error": "Unauthorized"}), 403
+        abort(403)
 
     appointment.status = "Cancelled"
 
@@ -1099,6 +1125,7 @@ def add_medical_history():
     if not all(k in data for k in ("appointment_id", "diagnosis", "doctor_id")):
         return jsonify({'error': 'Required fields missing'}), 400
 
+    assert_doctor(int(data["doctor_id"]))
     appointment = Appointment.query.get_or_404(data['appointment_id'])
 
     # Match doctor
@@ -1123,6 +1150,7 @@ def add_medical_history():
 @jwt_required()
 @roles_required('doctor')
 def get_medical_history(doctor_id, patient_id):
+    assert_doctor(doctor_id)
 
     records = (MedicalRecord.query
                .filter_by(patient_id=patient_id, doctor_id=doctor_id)
@@ -1143,6 +1171,7 @@ def get_medical_history(doctor_id, patient_id):
 @jwt_required()
 @roles_required('doctor')
 def get_doctor_slots(doctor_id):
+    assert_doctor(doctor_id)
     slots = DoctorSlot.query.filter_by(doctor_id=doctor_id).order_by(
         DoctorSlot.date, DoctorSlot.start_time
     ).all()
@@ -1166,6 +1195,9 @@ def toggle_slot(slot_id):
     doctor_id = data.get("doctor_id")
     new_status = data.get("is_open")  # true/false
 
+    if not doctor_id:
+        return jsonify({"error": "doctor_id is required"}), 400
+    assert_doctor(int(doctor_id))
     slot = DoctorSlot.query.filter_by(id=slot_id, doctor_id=doctor_id).first()
 
     if not slot:
@@ -1185,6 +1217,7 @@ from datetime import datetime
 @jwt_required()
 @roles_required('doctor')
 def doctor_stats(doctor_id):
+    assert_doctor(doctor_id)
     doctor = Doctor.query.get(doctor_id)
     if not doctor:
         return jsonify({"error": "Doctor not found"}), 404
@@ -1313,4 +1346,4 @@ if __name__ == "__main__":
         initialize_database()
         run_daily_slot_maintenance()
 
-    app.run(debug=True, port=5005)
+    app.run(debug=os.getenv('FLASK_DEBUG') == '1', port=5005)
